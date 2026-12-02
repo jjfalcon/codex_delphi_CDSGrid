@@ -10,7 +10,7 @@ El selector superior permite cambiar entre cuatro CDS. Cada uno carga **100 regi
 | --- | --- |
 | Usuarios | Nombre, Edad, Alta, Activo, Notas |
 | Pacientes | Nombre, PesoKg, Nacimiento, Seguimiento, Alergias |
-| Tareas | Titulo, Prioridad, Vencimiento, Completada, Descripcion |
+| Tareas | Titulo, Prioridad, Vencimiento, Completada, Responsable, FechaFinalizacion, Descripcion |
 | Medicamentos | Nombre, DosisMg, Inicio, Disponible, Indicaciones |
 
 Los dos primeros registros de cada CDS son ejemplos identificables; el resto se genera de forma determinista. Al iniciar o cambiar de CDS queda seleccionado **el primer registro**.
@@ -23,7 +23,12 @@ Los dos primeros registros de cada CDS son ejemplos identificables; el resto se 
 - **Ordenar columnas:** el icono a la izquierda del título es gris cuando no hay orden. Al pulsarlo recorre ascendente (flecha arriba), descendente (flecha abajo) y sin orden. Solo el icono activa la ordenación. Un clic normal sustituye los criterios previos; **Mayús + clic en el icono** añade o cambia un criterio secundario. Las columnas de texto largo no tienen icono de orden. Los criterios se guardan por CDS y se recuperan al volver a abrir la aplicación.
 - **Filtros por columna:** el embudo gris de cada cabecera abre un diálogo para añadir tantas condiciones como se necesiten. Texto: contiene, no contiene, igual o distinto; números y fechas: igual, distinto, mayor o menor; booleanos: verdadero o falso. Cada condición se une con **Y** u **O**; **Y** tiene prioridad sobre **O**. Los filtros de distintas columnas se combinan con **Y**, igual que la búsqueda general cuando está en modo **Filtrar**. El embudo se vuelve verde cuando hay un filtro activo. **Limpiar filtro** o aplicar con todas las condiciones de texto vacías lo elimina. Los filtros se guardan por CDS y se restauran al cambiar de CDS o reiniciar. Las fechas se introducen con el formato regional de Windows.
 - **Ver u ocultar columnas:** el botón **Columnas...** abre una lista de campos del CDS actual. Debe quedar visible al menos una columna de datos. La selección y el orden se guardan por CDS. Puede reordenar arrastrando las cabeceras o con **Subir/Bajar** en este diálogo. Al ocultar una columna se eliminan sus filtros y criterios de orden; si se vuelve a mostrar, estos no reaparecen. La búsqueda general examina solo las columnas visibles y la columna final vacía sigue ajustándose al espacio disponible.
-- **Configuración persistente:** la visibilidad, posición y anchura de las columnas, los criterios de orden y los filtros de cada CDS se guardan automáticamente en `DelphiCDSDemo.ini`, junto al ejecutable. También se conserva el texto de búsqueda general cuando está marcada **Filtrar**. Los cambios se recuperan al cambiar de CDS y al reiniciar. El archivo es local y no se versiona; eliminarlo devuelve la configuración inicial.
+- **Configuración persistente:** la visibilidad, posición y anchura de las columnas, los criterios de orden y los filtros se guardan automáticamente por vista en `DelphiCDSDemo.ini`, junto al ejecutable. El archivo es local y no se versiona; eliminarlo devuelve la configuración inicial. La búsqueda general no se guarda.
+- **Vistas por CDS:** el selector de vistas permite crear vistas de **Tabla**, **Lista**, **Tarjetas**, **Kanban** y **Calendario**, además de duplicarlas, renombrarlas y borrarlas. Cada vista conserva sus filtros, ordenación y campos visibles. **Usar al iniciar** elige el CDS y la vista que se abrirán al arrancar. La búsqueda general es temporal y se limpia al cambiar de vista o CDS.
+- **Lista y tarjetas:** **Título...** elige el campo principal; **Columnas...** elige y ordena los detalles. **Filtros...** y **Ordenar...** permiten ajustar estas opciones cuando no se ve la cabecera de la tabla.
+- **Kanban y calendario:** **Campo...** elige el campo agrupador o fecha. Kanban configura columnas para los valores presentes y las conserva aunque queden vacías; admite mover tarjetas entre ellas. Calendario muestra el mes y los registros sin fecha, y permite mover registros a otro día. Los movimientos actualizan el CDS en memoria y respetan su validación.
+- **Agrupar tabla:** **Agrupar...** permite agregar, quitar y reordenar varios niveles de cabeceras expandibles con recuento. **Sin agrupar** devuelve el grid habitual.
+- **Filtros relativos de Tareas:** se puede elegir el **usuario actual**. En un filtro de texto, `@usuario` representa ese usuario; en un filtro de fecha, `@semana` y `@mes` representan la semana actual de lunes a domingo y el mes actual. Tareas tiene `Responsable` y `FechaFinalizacion`; esta última se registra al marcar `Completada` y se borra al desmarcarla.
 - **Anchura de columnas:** un doble clic en el separador de cabeceras ajusta la columna al título y al contenido de los registros, con un máximo de 600 píxeles. Una columna final vacía ocupa el espacio sobrante y cambia de ancho al redimensionar la ventana o las otras columnas.
 - **Editar:** un doble clic sobre una celda de datos, o el botón **Editar**, abre el registro seleccionado en un formulario modal. Los dobles clics sobre la cabecera o la columna vacía no abren el editor.
 - **Nuevo:** abre el mismo formulario con un registro vacío.
@@ -46,17 +51,18 @@ El proyecto incluye `MidasLib` para usar el CDS localmente. La compilación gene
 
 ## Alcance y archivos
 
-Los cambios en los registros se pierden al cerrar la aplicación; solo se guarda la configuración del grid. No se llama a `SaveToFile` ni a `ApplyUpdates`, y no hay proveedor de base de datos. El editor no incluye controles para BLOB binarios, campos anidados ni `lookup`.
+Los cambios en los registros se pierden al cerrar la aplicación; solo se guarda la configuración de las vistas. No se llama a `SaveToFile` ni a `ApplyUpdates`, y no hay proveedor de base de datos. El editor no incluye controles para BLOB binarios, campos anidados ni `lookup`.
 
 - [DemoData.pas](DemoData.pas): define y carga los cuatro CDS.
 - [MainForm.pas](MainForm.pas): selector, grid, búsqueda, filtros, ordenación y acciones.
 - [ColumnFilter.pas](ColumnFilter.pas): condiciones y diálogo de filtro por columna.
 - [ColumnChooser.pas](ColumnChooser.pas): diálogo para mostrar, ocultar y reordenar columnas.
+- [GroupChooser.pas](GroupChooser.pas): diálogo para agregar, quitar y reordenar niveles de agrupación.
 - [RecordEditor.pas](RecordEditor.pas): formulario modal generado a partir de los campos.
 - [DelphiCDSDemo.dpr](DelphiCDSDemo.dpr): entrada del proyecto.
 
-No hay pruebas automatizadas versionadas. Para comprobar los cambios, recorra los cuatro CDS y pruebe selección, alta, edición, cancelación, borrado, búsqueda en vivo, filtros de columna combinados, orden simple y múltiple, visibilidad y orden por CDS, autoajuste, redimensionamiento y restauración de la configuración tras reiniciar.
+`SmokeViews.dpr` recorre los cinco tipos en los cuatro CDS y comprueba lista, tarjetas, kanban y expansión de grupos. `SmokeRelativeFilters.dpr` comprueba los filtros relativos y la fecha de finalización. Compile ambos con `dcc32 -Q` y ejecute sus `.exe`. Para la verificación visual y de interacción, recorra las pruebas de aceptación de `SPEC_VISTAS_SETUP.md` y `SPEC_VISTAS.md`, además de la navegación, CRUD, búsqueda, autoajuste y redimensionamiento del grid.
 
 ## Trabajo pendiente
 
-La propuesta de agrupación de registros está documentada en [PLAN_AGRUPACION.md](PLAN_AGRUPACION.md). Quedan decisiones de comportamiento por confirmar antes de implementarla.
+Las decisiones y el plan de evolución de las vistas constan en [SPEC_VISTAS_SETUP.md](SPEC_VISTAS_SETUP.md), [SPEC_VISTAS.md](SPEC_VISTAS.md) y [PLAN_TRABAJO_VISTAS.md](PLAN_TRABAJO_VISTAS.md). La agrupación está descrita en [PLAN_AGRUPACION.md](PLAN_AGRUPACION.md).

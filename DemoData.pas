@@ -13,6 +13,7 @@ type
     procedure BuildUsers;
     procedure BuildPatients;
     procedure BuildTasks;
+    procedure TasksBeforePost(DataSet: TDataSet);
     procedure BuildMedicines;
   public
     constructor Create(AOwner: TComponent); override;
@@ -145,6 +146,8 @@ begin
   C.FieldDefs.Add('Prioridad', ftInteger, 0, False);
   C.FieldDefs.Add('Vencimiento', ftDate, 0, False);
   C.FieldDefs.Add('Completada', ftBoolean, 0, False);
+  C.FieldDefs.Add('Responsable', ftString, 60, False);
+  C.FieldDefs.Add('FechaFinalizacion', ftDate, 0, False);
   C.FieldDefs.Add('Descripcion', ftMemo, 0, False);
   C.CreateDataSet;
   C.FieldByName('Vencimiento').DisplayLabel := 'Fecha limite';
@@ -154,6 +157,7 @@ begin
   C.FieldByName('Prioridad').AsInteger := 1;
   C.FieldByName('Vencimiento').AsDateTime := EncodeDate(2026, 10, 15);
   C.FieldByName('Completada').AsBoolean := False;
+  C.FieldByName('Responsable').AsString := 'Ana Garcia';
   C.FieldByName('Descripcion').AsString := 'Confirmar las citas pendientes';
   C.Post;
 
@@ -162,6 +166,9 @@ begin
   C.FieldByName('Prioridad').AsInteger := 2;
   C.FieldByName('Vencimiento').AsDateTime := EncodeDate(2026, 10, 20);
   C.FieldByName('Completada').AsBoolean := True;
+  C.FieldByName('Responsable').AsString := 'Luis Moreno';
+  C.FieldByName('FechaFinalizacion').AsDateTime :=
+    EncodeDate(2026, 10, 21);
   C.FieldByName('Descripcion').AsString := 'Resumen semanal';
   C.Post;
 
@@ -173,10 +180,32 @@ begin
     C.FieldByName('Vencimiento').AsDateTime :=
       EncodeDate(2026, 1 + (I mod 12), 1 + (I mod 28));
     C.FieldByName('Completada').AsBoolean := I mod 4 = 0;
+    if I mod 2 = 0 then
+      C.FieldByName('Responsable').AsString := 'Ana Garcia'
+    else
+      C.FieldByName('Responsable').AsString := 'Luis Moreno';
+    if I mod 4 = 0 then
+      C.FieldByName('FechaFinalizacion').AsDateTime :=
+        EncodeDate(2026, 1 + (I mod 12), 1 + (I mod 28));
     C.FieldByName('Descripcion').AsString :=
       Format('Descripcion de la tarea de ejemplo %d', [I]);
     C.Post;
   end;
+  C.BeforePost := TasksBeforePost;
+end;
+
+procedure TDemoData.TasksBeforePost(DataSet: TDataSet);
+var
+  Completed: TField;
+begin
+  Completed := DataSet.FieldByName('Completada');
+  if Completed.AsBoolean then
+  begin
+    if DataSet.FieldByName('FechaFinalizacion').IsNull then
+      DataSet.FieldByName('FechaFinalizacion').AsDateTime := Date;
+  end
+  else
+    DataSet.FieldByName('FechaFinalizacion').Clear;
 end;
 
 procedure TDemoData.BuildMedicines;

@@ -56,6 +56,9 @@ type
     function TakeFilter: TColumnFilter;
   end;
 
+var
+  CurrentFilterUser: string;
+
 implementation
 
 uses
@@ -89,6 +92,10 @@ procedure TFilterCondition.SetValueForField(Field: TField;
   const AValue: string);
 begin
   Value := Trim(AValue);
+  if (AnsiCompareText(Value, '@semana') = 0) or
+    (AnsiCompareText(Value, '@mes') = 0) or
+    (AnsiCompareText(Value, '@usuario') = 0) then
+    Exit;
   if IsNumberField(Field) then
     NumberValue := StrToFloat(Value)
   else if IsDateField(Field) then
@@ -105,6 +112,9 @@ var
   TextValue: string;
   Number: Double;
   Date: TDateTime;
+  WeekStart: TDateTime;
+  Year, Month, Day: Word;
+  FieldYear, FieldMonth, FieldDay: Word;
 begin
   Result := False;
   if Field.IsNull then
@@ -132,6 +142,22 @@ begin
   else if IsDateField(Field) then
   begin
     Date := Field.AsDateTime;
+    if AnsiCompareText(Value, '@semana') = 0 then
+    begin
+      WeekStart := Trunc(SysUtils.Date) -
+        ((DayOfWeek(SysUtils.Date) + 5) mod 7);
+      Result := (Operator = foEqual) and
+        (Date >= WeekStart) and (Date < WeekStart + 7);
+      Exit;
+    end;
+    if AnsiCompareText(Value, '@mes') = 0 then
+    begin
+      DecodeDate(SysUtils.Date, Year, Month, Day);
+      DecodeDate(Date, FieldYear, FieldMonth, FieldDay);
+      Result := (Operator = foEqual) and (Year = FieldYear) and
+        (Month = FieldMonth);
+      Exit;
+    end;
     case Operator of
       foEqual: Result := Date = DateValue;
       foNotEqual: Result := Date <> DateValue;
@@ -142,6 +168,12 @@ begin
   else
   begin
     TextValue := AnsiUpperCase(Field.AsString);
+    if AnsiCompareText(Value, '@usuario') = 0 then
+    begin
+      Result := (Operator = foEqual) and
+        (AnsiCompareText(Field.AsString, CurrentFilterUser) = 0);
+      Exit;
+    end;
     case Operator of
       foContains: Result := Pos(AnsiUpperCase(Value), TextValue) > 0;
       foNotContains: Result := Pos(AnsiUpperCase(Value), TextValue) = 0;
@@ -247,6 +279,8 @@ begin
   ValueEdit.Parent := AParent;
   ValueEdit.Width := 160;
   ValueEdit.Visible := AField.DataType <> ftBoolean;
+  ValueEdit.Hint := 'Valores relativos: @usuario, @semana, @mes';
+  ValueEdit.ShowHint := True;
 
   RemoveButton := TButton.Create(AOwner);
   RemoveButton.Parent := AParent;

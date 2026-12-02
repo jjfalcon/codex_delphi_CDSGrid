@@ -50,6 +50,36 @@ type
     FDemo: TDemoData;
     FSource: TDataSource;
     FSelector: TComboBox;
+    FViewSelector: TComboBox;
+    FDisplay: TListBox;
+    FBoard: TStringGrid;
+    FCalendar: TStringGrid;
+    FGroupedGrid: TStringGrid;
+    FGroupValues: TStringList;
+    FGroupField: string;
+    FDateField: string;
+    FCalendarMonth: TDateTime;
+    FCalendarDates: array of TDateTime;
+    FDragRecNo: Integer;
+    FGroupFields: TStringList;
+    FCollapsedGroups: TStringList;
+    FGroupPaths: TStringList;
+    FGroupHeaderSelected: Boolean;
+    FViewType: Integer;
+    FTitleField: string;
+    FTitleButton: TButton;
+    FGroupButton: TButton;
+    FPrevMonthButton: TButton;
+    FNextMonthButton: TButton;
+    FFiltersButton: TButton;
+    FSortButton: TButton;
+    FMonthLabel: TLabel;
+    FCurrentUser: TComboBox;
+    FNewViewButton: TButton;
+    FDuplicateViewButton: TButton;
+    FRenameViewButton: TButton;
+    FDeleteViewButton: TButton;
+    FInitialViewButton: TButton;
     FGrid: TAutoFitDBGrid;
     FNewButton: TButton;
     FEditButton: TButton;
@@ -67,14 +97,70 @@ type
     FSortFields: TStringList;
     FColumnFilters: TStringList;
     FHiddenColumns: array[0..3] of TStringList;
+    FViews: array[0..3] of TStringList;
+    FInitialViewIDs: array[0..3] of Integer;
+    FNextViewIDs: array[0..3] of Integer;
+    FActiveViewID: Integer;
+    FInitialDataSetIndex: Integer;
     FSearchText: string;
     FSettingsPath: string;
     FActiveDataSetIndex: Integer;
     FLoadingConfig: Boolean;
     FSettingsWarningShown: Boolean;
     FConfigSaveTimer: TTimer;
+    FDayTimer: TTimer;
+    FFilterDay: TDateTime;
     function SelectedDataSet: TClientDataSet;
     procedure SelectDataSet(Sender: TObject);
+    procedure SelectView(Sender: TObject);
+    procedure NewViewClick(Sender: TObject);
+    procedure DuplicateViewClick(Sender: TObject);
+    procedure RenameViewClick(Sender: TObject);
+    procedure DeleteViewClick(Sender: TObject);
+    procedure InitialViewClick(Sender: TObject);
+    procedure TitleClick(Sender: TObject);
+    procedure UserChanged(Sender: TObject);
+    procedure RefreshUserSelector;
+    procedure DisplayClick(Sender: TObject);
+    procedure DisplayDblClick(Sender: TObject);
+    procedure DisplayDrawItem(Control: TWinControl; Index: Integer;
+      Rect: TRect; State: TOwnerDrawState);
+    procedure RefreshDisplay;
+    function ChooseViewType(var ViewType: Integer): Boolean;
+    procedure ShowViewType;
+    procedure GroupClick(Sender: TObject);
+    procedure PrevMonthClick(Sender: TObject);
+    procedure NextMonthClick(Sender: TObject);
+    procedure FiltersClick(Sender: TObject);
+    procedure SortClick(Sender: TObject);
+    procedure BoardSelectCell(Sender: TObject; ACol, ARow: Integer;
+      var CanSelect: Boolean);
+    procedure BoardDblClick(Sender: TObject);
+    procedure BoardDrawCell(Sender: TObject; ACol, ARow: Longint;
+      Rect: TRect; State: TGridDrawState);
+    procedure CalendarDrawCell(Sender: TObject; ACol, ARow: Longint;
+      Rect: TRect; State: TGridDrawState);
+    procedure BoardMouseDown(Sender: TObject; Button: TMouseButton;
+      Shift: TShiftState; X, Y: Integer);
+    procedure BoardDragOver(Sender, Source: TObject; X, Y: Integer;
+      State: TDragState; var Accept: Boolean);
+    procedure BoardDragDrop(Sender, Source: TObject; X, Y: Integer);
+    procedure RefreshBoard;
+    procedure RefreshCalendar;
+    procedure RefreshGroupedGrid;
+    procedure GroupedSelectCell(Sender: TObject; ACol, ARow: Integer;
+      var CanSelect: Boolean);
+    procedure GroupedDblClick(Sender: TObject);
+    procedure GroupedDrawCell(Sender: TObject; ACol, ARow: Longint;
+      Rect: TRect; State: TGridDrawState);
+    procedure LoadViewList(Index: Integer);
+    procedure RefreshViewSelector;
+    procedure SaveViewList(Index: Integer);
+    function CurrentSection: string;
+    function ViewSection(Index, ViewID: Integer): string;
+    procedure CopyViewConfig(Index, SourceID, TargetID: Integer);
+    procedure ActivateView(ViewID: Integer);
+    function ViewNameValid(const Name: string; IgnoreIndex: Integer): Boolean;
     procedure DataChanged(Sender: TObject; Field: TField);
     procedure UpdateButtons;
     procedure UpdateFooter;
@@ -96,6 +182,7 @@ type
       FromIndex, ToIndex: Integer);
     procedure GridLayoutChanged(Sender: TObject);
     procedure ConfigSaveTimerTick(Sender: TObject);
+    procedure DayTimerTick(Sender: TObject);
     procedure MarkConfigChanged;
     procedure SaveCurrentConfig;
     procedure LoadCurrentConfig;
@@ -109,6 +196,9 @@ type
     function GridSortState(const FieldName: string): Integer;
     procedure GridDrawColumnCell(Sender: TObject; const Rect: TRect;
       DataCol: Integer; Column: TColumn; State: TGridDrawState);
+  protected
+    procedure MoveRecordToGroup(RecNo, GroupIndex: Integer);
+    procedure MoveRecordToDate(RecNo: Integer; TargetDate: TDateTime);
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
@@ -120,7 +210,8 @@ var
 implementation
 
 uses
-  SysUtils, Graphics, Dialogs, IniFiles, RecordEditor, ColumnChooser;
+  SysUtils, Graphics, Dialogs, IniFiles, RecordEditor, ColumnChooser,
+  GroupChooser;
 
 function HexEncode(const Value: string): string;
 const
@@ -168,6 +259,57 @@ begin
     end;
     Result[I] := Char(HighDigit * 16 + LowDigit);
   end;
+end;
+
+function DataSetName(Index: Integer): string;
+const
+  Names: array[0..3] of string =
+    ('Usuarios', 'Pacientes', 'Tareas', 'Medicamentos');
+begin
+  if (Index < Low(Names)) or (Index > High(Names)) then
+    Result := ''
+  else
+    Result := Names[Index];
+end;
+
+function GroupSegment(Field: TField): string;
+const
+  Digits = '0123456789ABCDEF';
+var
+  Number: Double;
+  Bytes: array[0..7] of Byte;
+  I: Integer;
+begin
+  if Field.IsNull or (Field.AsString = '') then
+  begin
+    Result := '00';
+    Exit;
+  end;
+  Result := '01';
+  if Field.DataType = ftBoolean then
+  begin
+    if Field.AsBoolean then
+      Result := Result + '1'
+    else
+      Result := Result + '0';
+  end
+  else if Field.DataType in [ftSmallint, ftInteger, ftWord,
+    ftFloat, ftCurrency, ftBCD, ftAutoInc, ftLargeint,
+    ftDate, ftTime, ftDateTime] then
+  begin
+    Number := Field.AsFloat;
+    Move(Number, Bytes, SizeOf(Number));
+    if (Bytes[7] and $80) <> 0 then
+      for I := 0 to 7 do
+        Bytes[I] := Bytes[I] xor $FF
+    else
+      Bytes[7] := Bytes[7] xor $80;
+    for I := 7 downto 0 do
+      Result := Result + Digits[(Bytes[I] shr 4) + 1] +
+        Digits[(Bytes[I] and $0F) + 1];
+  end
+  else
+    Result := Result + HexEncode(AnsiUpperCase(Field.AsString));
 end;
 
 function EscapeCsvField(const Value: string): string;
@@ -545,28 +687,41 @@ begin
   inherited CreateNew(AOwner);
   FLoadingConfig := True;
   FActiveDataSetIndex := -1;
+  FActiveViewID := -1;
   FSettingsPath := ExtractFilePath(ParamStr(0)) + 'DelphiCDSDemo.ini';
   Caption := 'Gestion generica de ClientDataSet';
   Position := poScreenCenter;
   Width := 980;
-  Height := 560;
+  Height := 600;
   Constraints.MinWidth := 910;
 
   FDemo := TDemoData.Create(Self);
   FSource := TDataSource.Create(Self);
   FSortFields := TStringList.Create;
   FColumnFilters := TStringList.Create;
+  FGroupValues := TStringList.Create;
+  FGroupFields := TStringList.Create;
+  FCollapsedGroups := TStringList.Create;
+  FGroupPaths := TStringList.Create;
   for I := Low(FHiddenColumns) to High(FHiddenColumns) do
+  begin
     FHiddenColumns[I] := TStringList.Create;
+    FViews[I] := TStringList.Create;
+    LoadViewList(I);
+  end;
   FConfigSaveTimer := TTimer.Create(Self);
   FConfigSaveTimer.Enabled := False;
   FConfigSaveTimer.Interval := 350;
   FConfigSaveTimer.OnTimer := ConfigSaveTimerTick;
+  FFilterDay := Trunc(Date);
+  FDayTimer := TTimer.Create(Self);
+  FDayTimer.Interval := 60000;
+  FDayTimer.OnTimer := DayTimerTick;
 
   Bar := TPanel.Create(Self);
   Bar.Parent := Self;
   Bar.Align := alTop;
-  Bar.Height := 75;
+  Bar.Height := 142;
   Bar.BevelOuter := bvNone;
 
   SelectorLabel := TLabel.Create(Self);
@@ -585,8 +740,109 @@ begin
   FSelector.Items.Add('Pacientes');
   FSelector.Items.Add('Tareas');
   FSelector.Items.Add('Medicamentos');
-  FSelector.ItemIndex := 0;
+  FSelector.ItemIndex := FInitialDataSetIndex;
   FSelector.OnChange := SelectDataSet;
+
+  FViewSelector := TComboBox.Create(Self);
+  FViewSelector.Parent := Bar;
+  FViewSelector.Left := 16;
+  FViewSelector.Top := 78;
+  FViewSelector.Width := 240;
+  FViewSelector.Style := csDropDownList;
+  FViewSelector.OnChange := SelectView;
+
+  FNewViewButton := TButton.Create(Self);
+  FNewViewButton.Parent := Bar;
+  FNewViewButton.SetBounds(270, 77, 90, 25);
+  FNewViewButton.Caption := 'Nueva vista';
+  FNewViewButton.OnClick := NewViewClick;
+
+  FDuplicateViewButton := TButton.Create(Self);
+  FDuplicateViewButton.Parent := Bar;
+  FDuplicateViewButton.SetBounds(367, 77, 90, 25);
+  FDuplicateViewButton.Caption := 'Duplicar';
+  FDuplicateViewButton.OnClick := DuplicateViewClick;
+
+  FRenameViewButton := TButton.Create(Self);
+  FRenameViewButton.Parent := Bar;
+  FRenameViewButton.SetBounds(464, 77, 90, 25);
+  FRenameViewButton.Caption := 'Renombrar';
+  FRenameViewButton.OnClick := RenameViewClick;
+
+  FDeleteViewButton := TButton.Create(Self);
+  FDeleteViewButton.Parent := Bar;
+  FDeleteViewButton.SetBounds(561, 77, 90, 25);
+  FDeleteViewButton.Caption := 'Borrar vista';
+  FDeleteViewButton.OnClick := DeleteViewClick;
+
+  FInitialViewButton := TButton.Create(Self);
+  FInitialViewButton.Parent := Bar;
+  FInitialViewButton.SetBounds(658, 77, 160, 25);
+  FInitialViewButton.Caption := 'Usar al iniciar';
+  FInitialViewButton.OnClick := InitialViewClick;
+
+  FTitleButton := TButton.Create(Self);
+  FTitleButton.Parent := Bar;
+  FTitleButton.SetBounds(825, 77, 110, 25);
+  FTitleButton.Caption := 'Titulo...';
+  FTitleButton.OnClick := TitleClick;
+
+  SelectorLabel := TLabel.Create(Self);
+  SelectorLabel.Parent := Bar;
+  SelectorLabel.Left := 16;
+  SelectorLabel.Top := 116;
+  SelectorLabel.Caption := 'Usuario actual';
+
+  FCurrentUser := TComboBox.Create(Self);
+  FCurrentUser.Parent := Bar;
+  FCurrentUser.SetBounds(112, 112, 220, 24);
+  FCurrentUser.Style := csDropDownList;
+  FDemo.DataSets[0].First;
+  while not FDemo.DataSets[0].Eof do
+  begin
+    FCurrentUser.Items.Add(
+      FDemo.DataSets[0].FieldByName('Nombre').AsString);
+    FDemo.DataSets[0].Next;
+  end;
+  FCurrentUser.ItemIndex := 0;
+  CurrentFilterUser := FCurrentUser.Text;
+  FCurrentUser.OnChange := UserChanged;
+
+  FGroupButton := TButton.Create(Self);
+  FGroupButton.Parent := Bar;
+  FGroupButton.SetBounds(348, 111, 100, 25);
+  FGroupButton.Caption := 'Campo...';
+  FGroupButton.OnClick := GroupClick;
+
+  FPrevMonthButton := TButton.Create(Self);
+  FPrevMonthButton.Parent := Bar;
+  FPrevMonthButton.SetBounds(460, 111, 95, 25);
+  FPrevMonthButton.Caption := 'Mes anterior';
+  FPrevMonthButton.OnClick := PrevMonthClick;
+
+  FNextMonthButton := TButton.Create(Self);
+  FNextMonthButton.Parent := Bar;
+  FNextMonthButton.SetBounds(563, 111, 95, 25);
+  FNextMonthButton.Caption := 'Mes siguiente';
+  FNextMonthButton.OnClick := NextMonthClick;
+
+  FFiltersButton := TButton.Create(Self);
+  FFiltersButton.Parent := Bar;
+  FFiltersButton.SetBounds(670, 111, 95, 25);
+  FFiltersButton.Caption := 'Filtros...';
+  FFiltersButton.OnClick := FiltersClick;
+
+  FSortButton := TButton.Create(Self);
+  FSortButton.Parent := Bar;
+  FSortButton.SetBounds(773, 111, 95, 25);
+  FSortButton.Caption := 'Ordenar...';
+  FSortButton.OnClick := SortClick;
+
+  FMonthLabel := TLabel.Create(Self);
+  FMonthLabel.Parent := Bar;
+  FMonthLabel.SetBounds(876, 117, 95, 18);
+  FMonthLabel.Alignment := taRightJustify;
+  FMonthLabel.Visible := False;
 
   FNewButton := TButton.Create(Self);
   FNewButton.Parent := Bar;
@@ -693,6 +949,56 @@ begin
   FGrid.OnColumnMoved := GridColumnMoved;
   FGrid.OnLayoutChanged := GridLayoutChanged;
 
+  FDisplay := TListBox.Create(Self);
+  FDisplay.Parent := Self;
+  FDisplay.Align := alClient;
+  FDisplay.Visible := False;
+  FDisplay.Style := lbOwnerDrawFixed;
+  FDisplay.ItemHeight := 34;
+  FDisplay.OnClick := DisplayClick;
+  FDisplay.OnDblClick := DisplayDblClick;
+  FDisplay.OnDrawItem := DisplayDrawItem;
+
+  FBoard := TStringGrid.Create(Self);
+  FBoard.Parent := Self;
+  FBoard.Align := alClient;
+  FBoard.Visible := False;
+  FBoard.DefaultColWidth := 200;
+  FBoard.DefaultRowHeight := 56;
+  FBoard.FixedCols := 0;
+  FBoard.OnSelectCell := BoardSelectCell;
+  FBoard.OnDblClick := BoardDblClick;
+  FBoard.OnDrawCell := BoardDrawCell;
+  FBoard.OnMouseDown := BoardMouseDown;
+  FBoard.OnDragOver := BoardDragOver;
+  FBoard.OnDragDrop := BoardDragDrop;
+
+  FCalendar := TStringGrid.Create(Self);
+  FCalendar.Parent := Self;
+  FCalendar.Align := alClient;
+  FCalendar.Visible := False;
+  FCalendar.ColCount := 7;
+  FCalendar.FixedCols := 0;
+  FCalendar.DefaultColWidth := 125;
+  FCalendar.DefaultRowHeight := 42;
+  FCalendar.OnSelectCell := BoardSelectCell;
+  FCalendar.OnDblClick := BoardDblClick;
+  FCalendar.OnDrawCell := CalendarDrawCell;
+  FCalendar.OnMouseDown := BoardMouseDown;
+  FCalendar.OnDragOver := BoardDragOver;
+  FCalendar.OnDragDrop := BoardDragDrop;
+  FCalendarMonth := Date;
+
+  FGroupedGrid := TStringGrid.Create(Self);
+  FGroupedGrid.Parent := Self;
+  FGroupedGrid.Align := alClient;
+  FGroupedGrid.Visible := False;
+  FGroupedGrid.FixedCols := 0;
+  FGroupedGrid.DefaultColWidth := 150;
+  FGroupedGrid.OnSelectCell := GroupedSelectCell;
+  FGroupedGrid.OnDblClick := GroupedDblClick;
+  FGroupedGrid.OnDrawCell := GroupedDrawCell;
+
   FFooterPanel := TPanel.Create(Self);
   FFooterPanel.Parent := Self;
   FFooterPanel.Align := alBottom;
@@ -725,8 +1031,15 @@ begin
   ClearColumnFilters;
   FColumnFilters.Free;
   FSortFields.Free;
+  FGroupValues.Free;
+  FGroupFields.Free;
+  FCollapsedGroups.Free;
+  FGroupPaths.Free;
   for I := Low(FHiddenColumns) to High(FHiddenColumns) do
+  begin
     FHiddenColumns[I].Free;
+    FViews[I].Free;
+  end;
   inherited Destroy;
 end;
 
@@ -737,13 +1050,1324 @@ begin
     Result := FDemo.DataSets[FSelector.ItemIndex];
 end;
 
-procedure TMainForm.SelectDataSet(Sender: TObject);
+function TMainForm.ViewSection(Index, ViewID: Integer): string;
+begin
+  Result := 'View_' + DataSetName(Index) + '_' + IntToStr(ViewID);
+end;
+
+function TMainForm.CurrentSection: string;
+begin
+  Result := ViewSection(FActiveDataSetIndex, FActiveViewID);
+end;
+
+procedure TMainForm.LoadViewList(Index: Integer);
+var
+  Ini: TMemIniFile;
+  Section, Name: string;
+  I, Count, ID, MaxID: Integer;
+begin
+  FViews[Index].Clear;
+  Ini := TMemIniFile.Create(FSettingsPath);
+  try
+    if Index = 0 then
+    begin
+      FInitialDataSetIndex := Ini.ReadInteger('Views', 'InitialDataSet', 0);
+      if (FInitialDataSetIndex < 0) or (FInitialDataSetIndex > 3) then
+        FInitialDataSetIndex := 0;
+    end;
+    Section := 'Views_' + DataSetName(Index);
+    Count := Ini.ReadInteger(Section, 'Count', 0);
+    if Count > 100 then
+      Count := 100;
+    MaxID := 0;
+    for I := 1 to Count do
+    begin
+      ID := Ini.ReadInteger(Section, 'ID' + IntToStr(I), 0);
+      Name := HexDecode(Ini.ReadString(Section, 'Name' + IntToStr(I), ''));
+      if (ID > 0) and (Name <> '') and
+        (FViews[Index].IndexOf(Name) < 0) then
+      begin
+        FViews[Index].AddObject(Name, TObject(ID));
+        if ID > MaxID then
+          MaxID := ID;
+      end;
+    end;
+    if FViews[Index].Count = 0 then
+    begin
+      FViews[Index].AddObject('Todas', TObject(1));
+      MaxID := 1;
+    end;
+    FInitialViewIDs[Index] := Ini.ReadInteger(Section, 'InitialID',
+      Integer(FViews[Index].Objects[0]));
+    FNextViewIDs[Index] := Ini.ReadInteger(Section, 'NextID', MaxID + 1);
+    if FNextViewIDs[Index] <= MaxID then
+      FNextViewIDs[Index] := MaxID + 1;
+  finally
+    Ini.Free;
+  end;
+end;
+
+procedure TMainForm.SaveViewList(Index: Integer);
+var
+  Ini: TMemIniFile;
+  Section, Key: string;
+  I: Integer;
+begin
+  Ini := TMemIniFile.Create(FSettingsPath);
+  try
+    Ini.WriteInteger('Views', 'InitialDataSet', FInitialDataSetIndex);
+    Section := 'Views_' + DataSetName(Index);
+    Ini.EraseSection(Section);
+    Ini.WriteInteger(Section, 'Count', FViews[Index].Count);
+    Ini.WriteInteger(Section, 'InitialID', FInitialViewIDs[Index]);
+    Ini.WriteInteger(Section, 'NextID', FNextViewIDs[Index]);
+    for I := 0 to FViews[Index].Count - 1 do
+    begin
+      Key := IntToStr(I + 1);
+      Ini.WriteInteger(Section, 'ID' + Key,
+        Integer(FViews[Index].Objects[I]));
+      Ini.WriteString(Section, 'Name' + Key,
+        HexEncode(FViews[Index][I]));
+    end;
+    Ini.UpdateFile;
+  finally
+    Ini.Free;
+  end;
+end;
+
+procedure TMainForm.RefreshViewSelector;
+var
+  I: Integer;
+begin
+  FViewSelector.OnChange := nil;
+  try
+    FViewSelector.Items.Clear;
+    if FActiveDataSetIndex < 0 then
+      Exit;
+    for I := 0 to FViews[FActiveDataSetIndex].Count - 1 do
+    begin
+      FViewSelector.Items.Add(FViews[FActiveDataSetIndex][I]);
+      if Integer(FViews[FActiveDataSetIndex].Objects[I]) = FActiveViewID then
+        FViewSelector.ItemIndex := I;
+    end;
+  finally
+    FViewSelector.OnChange := SelectView;
+  end;
+end;
+
+procedure TMainForm.CopyViewConfig(Index, SourceID, TargetID: Integer);
+var
+  Ini: TMemIniFile;
+  Values: TStringList;
+  I, P: Integer;
+begin
+  Ini := TMemIniFile.Create(FSettingsPath);
+  Values := TStringList.Create;
+  try
+    Ini.ReadSectionValues(ViewSection(Index, SourceID), Values);
+    for I := 0 to Values.Count - 1 do
+    begin
+      P := Pos('=', Values[I]);
+      if P > 0 then
+        Ini.WriteString(ViewSection(Index, TargetID),
+          Copy(Values[I], 1, P - 1), Copy(Values[I], P + 1, MaxInt));
+    end;
+    Ini.UpdateFile;
+  finally
+    Values.Free;
+    Ini.Free;
+  end;
+end;
+
+function TMainForm.ChooseViewType(var ViewType: Integer): Boolean;
+var
+  Form: TForm;
+  Choice: TComboBox;
+  OKButton, CancelButton: TButton;
+begin
+  Form := TForm.CreateNew(Self);
+  try
+    Form.Caption := 'Tipo de vista';
+    Form.Position := poMainFormCenter;
+    Form.BorderStyle := bsDialog;
+    Form.ClientWidth := 270;
+    Form.ClientHeight := 105;
+    Choice := TComboBox.Create(Form);
+    Choice.Parent := Form;
+    Choice.SetBounds(16, 16, 238, 24);
+    Choice.Style := csDropDownList;
+    Choice.Items.Add('Tabla');
+    Choice.Items.Add('Lista');
+    Choice.Items.Add('Tarjetas');
+    Choice.Items.Add('Kanban');
+    Choice.Items.Add('Calendario');
+    Choice.ItemIndex := 0;
+    OKButton := TButton.Create(Form);
+    OKButton.Parent := Form;
+    OKButton.SetBounds(63, 61, 90, 26);
+    OKButton.Caption := 'Aceptar';
+    OKButton.ModalResult := mrOK;
+    CancelButton := TButton.Create(Form);
+    CancelButton.Parent := Form;
+    CancelButton.SetBounds(164, 61, 90, 26);
+    CancelButton.Caption := 'Cancelar';
+    CancelButton.ModalResult := mrCancel;
+    Result := Form.ShowModal = mrOK;
+    if Result then
+      ViewType := Choice.ItemIndex;
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure TMainForm.ShowViewType;
+begin
+  FGrid.Visible := (FViewType = 0) and (FGroupFields.Count = 0);
+  FGroupedGrid.Visible := (FViewType = 0) and
+    (FGroupFields.Count > 0);
+  FDisplay.Visible := FViewType in [1, 2];
+  FBoard.Visible := FViewType = 3;
+  FCalendar.Visible := FViewType = 4;
+  case FViewType of
+    0: if FGroupFields.Count = 0 then
+         FGrid.BringToFront
+       else
+         FGroupedGrid.BringToFront;
+    1, 2: FDisplay.BringToFront;
+    3: FBoard.BringToFront;
+    4: FCalendar.BringToFront;
+  end;
+  FTitleButton.Visible := FViewType in [1, 2, 3, 4];
+  FGroupButton.Visible := FViewType in [0, 3, 4];
+  if FViewType = 0 then
+    FGroupButton.Caption := 'Agrupar...'
+  else
+    FGroupButton.Caption := 'Campo...';
+  FPrevMonthButton.Visible := FViewType = 4;
+  FNextMonthButton.Visible := FViewType = 4;
+  FMonthLabel.Visible := FViewType = 4;
+  FColumnsButton.Enabled := True;
+  if FViewType = 1 then
+    FDisplay.ItemHeight := 34
+  else
+    FDisplay.ItemHeight := 70;
+  RefreshDisplay;
+  RefreshBoard;
+  RefreshCalendar;
+  RefreshGroupedGrid;
+  if FDisplay.Visible then
+    FDisplay.Invalidate;
+end;
+
+procedure TMainForm.TitleClick(Sender: TObject);
+var
+  Name: string;
+  C: TClientDataSet;
+begin
+  C := SelectedDataSet;
+  Name := FTitleField;
+  if not InputQuery('Campo de titulo', 'Nombre del campo:', Name) then
+    Exit;
+  Name := Trim(Name);
+  if (C = nil) or (C.FindField(Name) = nil) then
+  begin
+    MessageDlg('El campo no existe en este conjunto.',
+      mtWarning, [mbOK], 0);
+    Exit;
+  end;
+  FTitleField := C.FindField(Name).FieldName;
+  MarkConfigChanged;
+  RefreshDisplay;
+  RefreshBoard;
+  RefreshCalendar;
+  RefreshGroupedGrid;
+end;
+
+procedure TMainForm.UserChanged(Sender: TObject);
+begin
+  CurrentFilterUser := FCurrentUser.Text;
+  ApplySearch;
+end;
+
+procedure TMainForm.RefreshUserSelector;
+var
+  Users: TClientDataSet;
+  Bookmark: TBookmark;
+  Name: string;
+  Index: Integer;
+  WasFiltered: Boolean;
+begin
+  Users := FDemo.DataSets[0];
+  Name := FCurrentUser.Text;
+  FCurrentUser.OnChange := nil;
+  try
+    FCurrentUser.Items.Clear;
+    WasFiltered := Users.Filtered;
+    Users.DisableControls;
+    try
+      if not Users.IsEmpty then
+        Bookmark := Users.GetBookmark
+      else
+        Bookmark := nil;
+      if WasFiltered then
+        Users.Filtered := False;
+      Users.First;
+      while not Users.Eof do
+      begin
+        FCurrentUser.Items.Add(
+          Users.FieldByName('Nombre').AsString);
+        Users.Next;
+      end;
+      if WasFiltered then
+        Users.Filtered := True;
+      if Bookmark <> nil then
+      begin
+        try
+          Users.GotoBookmark(Bookmark);
+        except
+        end;
+        Users.FreeBookmark(Bookmark);
+      end;
+    finally
+      Users.EnableControls;
+    end;
+    Index := FCurrentUser.Items.IndexOf(Name);
+    if Index < 0 then
+      Index := 0;
+    FCurrentUser.ItemIndex := Index;
+    CurrentFilterUser := FCurrentUser.Text;
+  finally
+    FCurrentUser.OnChange := UserChanged;
+  end;
+end;
+
+procedure TMainForm.GroupClick(Sender: TObject);
+var
+  Name: string;
+  Field: TField;
+  Chooser: TGroupChooserForm;
+begin
+  if FViewType = 0 then
+  begin
+    Chooser := TGroupChooserForm.CreateForGrid(Self, FGrid,
+      FGroupFields);
+    try
+      if Chooser.ShowModal = mrOK then
+      begin
+        FGroupFields.Assign(Chooser.Fields);
+        FCollapsedGroups.Clear;
+        MarkConfigChanged;
+        ShowViewType;
+      end;
+    finally
+      Chooser.Free;
+    end;
+    Exit;
+  end;
+  if FViewType = 3 then
+    Name := FGroupField
+  else
+    Name := FDateField;
+  if not InputQuery('Campo de la vista', 'Nombre del campo:', Name) then
+    Exit;
+  Field := SelectedDataSet.FindField(Trim(Name));
+  if (Field = nil) or
+    ((FViewType = 3) and not (Field.DataType in
+      [ftBoolean, ftString, ftSmallint, ftInteger, ftFloat,
+      ftCurrency, ftBCD])) or
+    ((FViewType = 4) and not (Field.DataType in
+      [ftDate, ftDateTime])) then
+  begin
+    MessageDlg('El campo no es valido para esta vista.',
+      mtWarning, [mbOK], 0);
+    Exit;
+  end;
+  if FViewType = 3 then
+  begin
+    if FGroupField <> Field.FieldName then
+      FGroupValues.Clear;
+    FGroupField := Field.FieldName;
+  end
+  else
+    FDateField := Field.FieldName;
+  MarkConfigChanged;
+  RefreshBoard;
+  RefreshCalendar;
+end;
+
+procedure TMainForm.PrevMonthClick(Sender: TObject);
+var
+  Y, M, D: Word;
+begin
+  DecodeDate(FCalendarMonth, Y, M, D);
+  if M = 1 then
+  begin
+    Dec(Y);
+    M := 12;
+  end
+  else
+    Dec(M);
+  FCalendarMonth := EncodeDate(Y, M, 1);
+  RefreshCalendar;
+end;
+
+procedure TMainForm.NextMonthClick(Sender: TObject);
+var
+  Y, M, D: Word;
+begin
+  DecodeDate(FCalendarMonth, Y, M, D);
+  if M = 12 then
+  begin
+    Inc(Y);
+    M := 1;
+  end
+  else
+    Inc(M);
+  FCalendarMonth := EncodeDate(Y, M, 1);
+  RefreshCalendar;
+end;
+
+procedure TMainForm.FiltersClick(Sender: TObject);
+var
+  Name: string;
+  Column: TColumn;
+begin
+  Name := FTitleField;
+  if not InputQuery('Filtro', 'Campo visible:', Name) then
+    Exit;
+  Column := FindGridColumn(Trim(Name));
+  if (Column = nil) or not Column.Visible then
+  begin
+    MessageDlg('El campo no es visible.', mtWarning, [mbOK], 0);
+    Exit;
+  end;
+  GridFilterClick(Column);
+end;
+
+procedure TMainForm.SortClick(Sender: TObject);
+var
+  TextValue, Part, Name: string;
+  Parts, NewSort: TStringList;
+  I, Direction: Integer;
+  Column: TColumn;
+begin
+  TextValue := '';
+  for I := 0 to FSortFields.Count - 1 do
+  begin
+    if I > 0 then
+      TextValue := TextValue + ';';
+    if Integer(FSortFields.Objects[I]) = 2 then
+      TextValue := TextValue + '-'
+    else
+      TextValue := TextValue + '+';
+    TextValue := TextValue + FSortFields[I];
+  end;
+  if not InputQuery('Ordenar',
+    'Criterios +Campo o -Campo separados por ; (vacio = sin orden):',
+    TextValue) then
+    Exit;
+  Parts := TStringList.Create;
+  NewSort := TStringList.Create;
+  try
+    ExtractStrings([';'], [' '], PChar(TextValue), Parts);
+    for I := 0 to Parts.Count - 1 do
+    begin
+      Part := Trim(Parts[I]);
+      if Part = '' then
+        Continue;
+      Direction := 1;
+      if Part[1] = '-' then
+        Direction := 2;
+      if Part[1] in ['+', '-'] then
+        Name := Copy(Part, 2, MaxInt)
+      else
+        Name := Part;
+      Column := FindGridColumn(Name);
+      if (Column = nil) or not Column.Visible or
+        Column.Field.IsBlob or (NewSort.IndexOf(Name) >= 0) then
+      begin
+        MessageDlg('Criterio de orden no valido: ' + Part,
+          mtWarning, [mbOK], 0);
+        Exit;
+      end;
+      NewSort.AddObject(Column.FieldName, TObject(Direction));
+    end;
+    FSortFields.Assign(NewSort);
+    ApplySort;
+    MarkConfigChanged;
+  finally
+    NewSort.Free;
+    Parts.Free;
+  end;
+end;
+
+procedure TMainForm.BoardSelectCell(Sender: TObject;
+  ACol, ARow: Integer; var CanSelect: Boolean);
+var
+  Grid: TStringGrid;
+  RecNo: Integer;
+begin
+  Grid := TStringGrid(Sender);
+  RecNo := Integer(Grid.Objects[ACol, ARow]);
+  if RecNo > 0 then
+    SelectedDataSet.RecNo := RecNo;
+end;
+
+procedure TMainForm.BoardDblClick(Sender: TObject);
+var
+  Grid: TStringGrid;
+begin
+  Grid := TStringGrid(Sender);
+  if Integer(Grid.Objects[Grid.Col, Grid.Row]) > 0 then
+    OpenEditor(False);
+end;
+
+procedure TMainForm.BoardDrawCell(Sender: TObject; ACol, ARow: Longint;
+  Rect: TRect; State: TGridDrawState);
+var
+  TextRect: TRect;
+  CellText: string;
+begin
+  CellText := FBoard.Cells[ACol, ARow];
+  if (ARow > 0) and not FFilterCheck.Checked and
+    (FSearchText <> '') and
+    (Pos(FSearchText, AnsiUpperCase(CellText)) > 0) then
+    FBoard.Canvas.Brush.Color := clYellow
+  else
+    FBoard.Canvas.Brush.Color := clWindow;
+  FBoard.Canvas.FillRect(Rect);
+  TextRect := Rect;
+  Inc(TextRect.Left, 5);
+  Inc(TextRect.Top, 4);
+  Dec(TextRect.Right, 4);
+  if ARow = 0 then
+    FBoard.Canvas.Font.Style := [fsBold]
+  else
+    FBoard.Canvas.Font.Style := [];
+  DrawText(FBoard.Canvas.Handle, PChar(CellText), Length(CellText),
+    TextRect, DT_LEFT or DT_WORDBREAK or DT_NOPREFIX);
+end;
+
+procedure TMainForm.CalendarDrawCell(Sender: TObject;
+  ACol, ARow: Longint; Rect: TRect; State: TGridDrawState);
+var
+  CellText: string;
+begin
+  CellText := FCalendar.Cells[ACol, ARow];
+  if (Integer(FCalendar.Objects[ACol, ARow]) > 0) and
+    not FFilterCheck.Checked and (FSearchText <> '') and
+    (Pos(FSearchText, AnsiUpperCase(CellText)) > 0) then
+    FCalendar.Canvas.Brush.Color := clYellow
+  else
+    FCalendar.Canvas.Brush.Color := clWindow;
+  FCalendar.Canvas.FillRect(Rect);
+  FCalendar.Canvas.TextOut(Rect.Left + 5, Rect.Top + 4,
+    CellText);
+end;
+
+procedure TMainForm.BoardMouseDown(Sender: TObject;
+  Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+var
+  Grid: TStringGrid;
+  Col, Row: Integer;
+begin
+  FDragRecNo := 0;
+  if Button <> mbLeft then
+    Exit;
+  Grid := TStringGrid(Sender);
+  Grid.MouseToCell(X, Y, Col, Row);
+  if (Col < 0) or (Row < 0) then
+    Exit;
+  FDragRecNo := Integer(Grid.Objects[Col, Row]);
+  if FDragRecNo > 0 then
+    Grid.BeginDrag(False, 5);
+end;
+
+procedure TMainForm.BoardDragOver(Sender, Source: TObject;
+  X, Y: Integer; State: TDragState; var Accept: Boolean);
+var
+  Col, Row: Integer;
+begin
+  Accept := (Sender = Source) and (FDragRecNo > 0);
+  if not Accept then
+    Exit;
+  TStringGrid(Sender).MouseToCell(X, Y, Col, Row);
+  if Sender = FBoard then
+    Accept := (Col >= 0) and (Col < FGroupValues.Count)
+  else
+    Accept := (Col >= 0) and (Col < 7) and (Row >= 0) and
+      (Row < FCalendar.RowCount) and
+      (FCalendarDates[Row * 7 + Col] > 0);
+end;
+
+procedure TMainForm.BoardDragDrop(Sender, Source: TObject; X, Y: Integer);
+var
+  Col, Row: Integer;
+begin
+  TStringGrid(Sender).MouseToCell(X, Y, Col, Row);
+  if Sender = FBoard then
+  begin
+    if (Col >= 0) and (Col < FGroupValues.Count) then
+      MoveRecordToGroup(FDragRecNo, Col);
+  end
+  else if (Col >= 0) and (Col < 7) and (Row >= 0) and
+    (Row < FCalendar.RowCount) and
+    (FCalendarDates[Row * 7 + Col] > 0) then
+    MoveRecordToDate(FDragRecNo, FCalendarDates[Row * 7 + Col]);
+  FDragRecNo := 0;
+end;
+
+procedure TMainForm.MoveRecordToGroup(RecNo, GroupIndex: Integer);
+var
+  C: TClientDataSet;
+  Field: TField;
+  Value: string;
+begin
+  if (RecNo <= 0) or (GroupIndex < 0) then
+    Exit;
+  C := SelectedDataSet;
+  C.RecNo := RecNo;
+  Field := C.FieldByName(FGroupField);
+  Value := FGroupValues[GroupIndex];
+  try
+    C.Edit;
+    if Value = #1 then
+      Field.Clear
+    else if Field.DataType = ftBoolean then
+      Field.AsBoolean := Value = '1'
+    else
+      Field.AsString := Value;
+    C.Post;
+    ApplySearch;
+  except
+    on E: Exception do
+    begin
+      if C.State = dsEdit then
+        C.Cancel;
+      MessageDlg('No se pudo mover la tarjeta: ' + E.Message,
+        mtError, [mbOK], 0);
+      RefreshBoard;
+    end;
+  end;
+end;
+
+procedure TMainForm.MoveRecordToDate(RecNo: Integer;
+  TargetDate: TDateTime);
 var
   C: TClientDataSet;
 begin
+  if RecNo <= 0 then
+    Exit;
+  C := SelectedDataSet;
+  C.RecNo := RecNo;
+  try
+    C.Edit;
+    C.FieldByName(FDateField).AsDateTime := TargetDate;
+    C.Post;
+    ApplySearch;
+  except
+    on E: Exception do
+    begin
+      if C.State = dsEdit then
+        C.Cancel;
+      MessageDlg('No se pudo mover el registro: ' + E.Message,
+        mtError, [mbOK], 0);
+      RefreshCalendar;
+    end;
+  end;
+end;
+
+procedure TMainForm.RefreshBoard;
+var
+  C: TClientDataSet;
+  Field: TField;
+  Bookmark: TBookmark;
+  Counts, Positions: array of Integer;
+  I, J, Col, MaxCount: Integer;
+  Key, LabelText, Details: string;
+  WasFiltered, AddedGroup: Boolean;
+begin
+  if not Assigned(FBoard) or (FViewType <> 3) then
+    Exit;
+  C := SelectedDataSet;
+  if (C = nil) or not C.Active then
+    Exit;
+  Field := C.FindField(FGroupField);
+  if Field = nil then
+    Exit;
+  Bookmark := nil;
+  if not C.IsEmpty then
+    Bookmark := C.GetBookmark;
+  WasFiltered := C.Filtered;
+  AddedGroup := False;
+  C.DisableControls;
+  try
+    if WasFiltered then
+      C.Filtered := False;
+    C.First;
+    while not C.Eof do
+    begin
+      if Field.IsNull then
+        Key := #1
+      else if Field.DataType = ftBoolean then
+        if Field.AsBoolean then
+          Key := '1'
+        else
+          Key := '0'
+      else
+        Key := Field.AsString;
+      if FGroupValues.IndexOf(Key) < 0 then
+      begin
+        FGroupValues.Add(Key);
+        AddedGroup := True;
+      end;
+      C.Next;
+    end;
+    if WasFiltered then
+      C.Filtered := True;
+    if Bookmark <> nil then
+      try
+        C.GotoBookmark(Bookmark);
+      except
+      end;
+  finally
+    if C.Filtered <> WasFiltered then
+      C.Filtered := WasFiltered;
+    if Bookmark <> nil then
+      C.FreeBookmark(Bookmark);
+    C.EnableControls;
+  end;
+  if AddedGroup then
+    MarkConfigChanged;
+  SetLength(Counts, FGroupValues.Count);
+  SetLength(Positions, FGroupValues.Count);
+  MaxCount := 0;
+  if not C.IsEmpty then
+  begin
+    Bookmark := C.GetBookmark;
+    C.DisableControls;
+    try
+      C.First;
+      while not C.Eof do
+      begin
+        if Field.IsNull then
+          Key := #1
+        else if Field.DataType = ftBoolean then
+          if Field.AsBoolean then
+            Key := '1'
+          else
+            Key := '0'
+        else
+          Key := Field.AsString;
+        Col := FGroupValues.IndexOf(Key);
+        if Col >= 0 then
+        begin
+          Inc(Counts[Col]);
+          if Counts[Col] > MaxCount then
+            MaxCount := Counts[Col];
+        end;
+        C.Next;
+      end;
+      C.GotoBookmark(Bookmark);
+      C.FreeBookmark(Bookmark);
+    finally
+      C.EnableControls;
+    end;
+  end;
+  Col := FGroupValues.Count;
+  if Col < 1 then
+    Col := 1;
+  FBoard.ColCount := Col;
+  FBoard.RowCount := MaxCount + 1;
+  if FBoard.RowCount < 2 then
+    FBoard.RowCount := 2;
+  for I := 0 to FBoard.ColCount - 1 do
+    for J := 0 to FBoard.RowCount - 1 do
+    begin
+      FBoard.Cells[I, J] := '';
+      FBoard.Objects[I, J] := nil;
+    end;
+  if FGroupValues.Count = 0 then
+    FBoard.Cells[0, 0] := 'Sin registros';
+  for I := 0 to FGroupValues.Count - 1 do
+  begin
+    Key := FGroupValues[I];
+    if Key = #1 then
+      LabelText := 'Sin valor'
+    else if Field.DataType = ftBoolean then
+      if Key = '1' then
+        LabelText := 'Verdadero'
+      else
+        LabelText := 'Falso'
+    else
+      LabelText := Key;
+    FBoard.Cells[I, 0] := LabelText + ' (' + IntToStr(Counts[I]) + ')';
+  end;
+  if C.IsEmpty then
+    Exit;
+  Bookmark := C.GetBookmark;
+  C.DisableControls;
+  try
+    C.First;
+    while not C.Eof do
+    begin
+      if Field.IsNull then
+        Key := #1
+      else if Field.DataType = ftBoolean then
+        if Field.AsBoolean then
+          Key := '1'
+        else
+          Key := '0'
+      else
+        Key := Field.AsString;
+      Col := FGroupValues.IndexOf(Key);
+      if Col >= 0 then
+      begin
+        Inc(Positions[Col]);
+        Details := '';
+        for J := 0 to FGrid.Columns.Count - 1 do
+          if (FGrid.Columns[J].Field <> nil) and
+            FGrid.Columns[J].Visible and
+            (FGrid.Columns[J].FieldName <> FTitleField) then
+          begin
+            if Details <> '' then
+              Details := Details + ' | ';
+            Details := Details +
+              FGrid.Columns[J].Field.DisplayLabel + ': ' +
+              FGrid.Columns[J].Field.DisplayText;
+          end;
+        FBoard.Cells[Col, Positions[Col]] :=
+          C.FieldByName(FTitleField).DisplayText + #13#10 + Details;
+        FBoard.Objects[Col, Positions[Col]] := TObject(C.RecNo);
+      end;
+      C.Next;
+    end;
+    C.GotoBookmark(Bookmark);
+    C.FreeBookmark(Bookmark);
+  finally
+    C.EnableControls;
+  end;
+end;
+
+procedure TMainForm.RefreshCalendar;
+var
+  C: TClientDataSet;
+  Field: TField;
+  Bookmark: TBookmark;
+  Counts, Positions: array[0..41] of Integer;
+  WeekRows, WeekSizes: array[0..5] of Integer;
+  Y, M, D: Word;
+  MonthStart, NextMonth, ItemDate: TDateTime;
+  Offset, Days, I, J, Week, Col, DayIndex, Row, RowCount,
+    NullCount, NullRow, NullPosition: Integer;
+begin
+  if not Assigned(FCalendar) or (FViewType <> 4) then
+    Exit;
+  C := SelectedDataSet;
+  if (C = nil) or not C.Active then
+    Exit;
+  Field := C.FindField(FDateField);
+  if Field = nil then
+    Exit;
+  DecodeDate(FCalendarMonth, Y, M, D);
+  MonthStart := EncodeDate(Y, M, 1);
+  FMonthLabel.Caption := FormatDateTime('mmm yyyy', MonthStart);
+  if M = 12 then
+    NextMonth := EncodeDate(Y + 1, 1, 1)
+  else
+    NextMonth := EncodeDate(Y, M + 1, 1);
+  Days := Trunc(NextMonth - MonthStart);
+  Offset := (DayOfWeek(MonthStart) + 5) mod 7;
+  for I := 0 to 41 do
+  begin
+    Counts[I] := 0;
+    Positions[I] := 0;
+  end;
+  for I := 0 to 5 do
+    WeekSizes[I] := 0;
+  NullCount := 0;
+  NullPosition := 0;
+  if not C.IsEmpty then
+  begin
+    Bookmark := C.GetBookmark;
+    C.DisableControls;
+    try
+      C.First;
+      while not C.Eof do
+      begin
+        if Field.IsNull then
+          Inc(NullCount)
+        else
+        begin
+          ItemDate := Trunc(Field.AsDateTime);
+          if (ItemDate >= MonthStart) and (ItemDate < NextMonth) then
+          begin
+            DayIndex := Offset + Trunc(ItemDate - MonthStart);
+            Inc(Counts[DayIndex]);
+          end;
+        end;
+        C.Next;
+      end;
+      C.GotoBookmark(Bookmark);
+      C.FreeBookmark(Bookmark);
+    finally
+      C.EnableControls;
+    end;
+  end;
+  for I := 0 to 41 do
+  begin
+    Week := I div 7;
+    if Counts[I] > WeekSizes[Week] then
+      WeekSizes[Week] := Counts[I];
+  end;
+  RowCount := 1;
+  for I := 0 to 5 do
+  begin
+    WeekRows[I] := RowCount;
+    Inc(RowCount, 1 + WeekSizes[I]);
+  end;
+  NullRow := RowCount;
+  Inc(RowCount, 1 + NullCount);
+  FCalendar.RowCount := RowCount;
+  SetLength(FCalendarDates, RowCount * 7);
+  for I := 0 to RowCount * 7 - 1 do
+    FCalendarDates[I] := 0;
+  for I := 0 to 6 do
+    for J := 0 to RowCount - 1 do
+    begin
+      FCalendar.Cells[I, J] := '';
+      FCalendar.Objects[I, J] := nil;
+    end;
+  FCalendar.Cells[0, 0] :=
+    FormatDateTime('mmmm yyyy', MonthStart) + '  Lun';
+  FCalendar.Cells[1, 0] := 'Mar';
+  FCalendar.Cells[2, 0] := 'Mie';
+  FCalendar.Cells[3, 0] := 'Jue';
+  FCalendar.Cells[4, 0] := 'Vie';
+  FCalendar.Cells[5, 0] := 'Sab';
+  FCalendar.Cells[6, 0] := 'Dom';
+  for I := 1 to Days do
+  begin
+    DayIndex := Offset + I - 1;
+    Week := DayIndex div 7;
+    Col := DayIndex mod 7;
+    FCalendar.Cells[Col, WeekRows[Week]] := IntToStr(I);
+    for J := WeekRows[Week] to WeekRows[Week] + WeekSizes[Week] do
+      FCalendarDates[J * 7 + Col] := MonthStart + I - 1;
+  end;
+  FCalendar.Cells[0, NullRow] := 'Sin fecha';
+  if C.IsEmpty then
+    Exit;
+  Bookmark := C.GetBookmark;
+  C.DisableControls;
+  try
+    C.First;
+    while not C.Eof do
+    begin
+      Row := -1;
+      Col := 0;
+      if Field.IsNull then
+      begin
+        Inc(NullPosition);
+        Row := NullRow + NullPosition;
+      end
+      else
+      begin
+        ItemDate := Trunc(Field.AsDateTime);
+        if (ItemDate >= MonthStart) and (ItemDate < NextMonth) then
+        begin
+          DayIndex := Offset + Trunc(ItemDate - MonthStart);
+          Week := DayIndex div 7;
+          Col := DayIndex mod 7;
+          Inc(Positions[DayIndex]);
+          Row := WeekRows[Week] + Positions[DayIndex];
+        end;
+      end;
+      if Row >= 0 then
+      begin
+        FCalendar.Cells[Col, Row] :=
+          C.FieldByName(FTitleField).DisplayText;
+        FCalendar.Objects[Col, Row] := TObject(C.RecNo);
+      end;
+      C.Next;
+    end;
+    C.GotoBookmark(Bookmark);
+    C.FreeBookmark(Bookmark);
+  finally
+    C.EnableControls;
+  end;
+end;
+
+procedure TMainForm.GroupedSelectCell(Sender: TObject;
+  ACol, ARow: Integer; var CanSelect: Boolean);
+var
+  RowID: Integer;
+begin
+  RowID := Integer(FGroupedGrid.Objects[0, ARow]);
+  FGroupHeaderSelected := RowID < 0;
+  if RowID > 0 then
+    SelectedDataSet.RecNo := RowID;
+  UpdateButtons;
+end;
+
+procedure TMainForm.GroupedDblClick(Sender: TObject);
+var
+  RowID, Index: Integer;
+  Path: string;
+begin
+  RowID := Integer(FGroupedGrid.Objects[0, FGroupedGrid.Row]);
+  if RowID > 0 then
+  begin
+    SelectedDataSet.RecNo := RowID;
+    OpenEditor(False);
+  end
+  else if RowID < 0 then
+  begin
+    Index := -RowID - 1;
+    if (Index < 0) or (Index >= FGroupPaths.Count) then
+      Exit;
+    Path := FGroupPaths[Index];
+    Index := FCollapsedGroups.IndexOf(Path);
+    if Index < 0 then
+      FCollapsedGroups.Add(Path)
+    else
+      FCollapsedGroups.Delete(Index);
+    RefreshGroupedGrid;
+  end;
+end;
+
+procedure TMainForm.GroupedDrawCell(Sender: TObject;
+  ACol, ARow: Longint; Rect: TRect; State: TGridDrawState);
+var
+  RowID: Integer;
+  CellText: string;
+begin
+  RowID := 0;
+  if ARow > 0 then
+    RowID := Integer(FGroupedGrid.Objects[0, ARow]);
+  CellText := FGroupedGrid.Cells[ACol, ARow];
+  if (RowID > 0) and not FFilterCheck.Checked and
+    (FSearchText <> '') and
+    (Pos(FSearchText, AnsiUpperCase(CellText)) > 0) then
+    FGroupedGrid.Canvas.Brush.Color := clYellow
+  else if ARow = 0 then
+    FGroupedGrid.Canvas.Brush.Color := clBtnFace
+  else if RowID < 0 then
+    FGroupedGrid.Canvas.Brush.Color := $00E8F3EA
+  else
+    FGroupedGrid.Canvas.Brush.Color := clWindow;
+  FGroupedGrid.Canvas.FillRect(Rect);
+  if (ARow = 0) or (RowID < 0) then
+    FGroupedGrid.Canvas.Font.Style := [fsBold]
+  else
+    FGroupedGrid.Canvas.Font.Style := [];
+  FGroupedGrid.Canvas.TextOut(Rect.Left + 5, Rect.Top + 4,
+    CellText);
+end;
+
+procedure TMainForm.RefreshGroupedGrid;
+var
+  C: TClientDataSet;
+  SortedRows, Counts, DisplayRows, LastPrefixes: TStringList;
+  Bookmark: TBookmark;
+  I, J, K, RecNo, Col, Row, PathIndex: Integer;
+  Key, Path, Segment, TextValue, LabelText: string;
+  ParentCollapsed: Boolean;
+  Field: TField;
+begin
+  if not Assigned(FGroupedGrid) or (FViewType <> 0) or
+    (FGroupFields.Count = 0) then
+    Exit;
+  C := SelectedDataSet;
+  if (C = nil) or not C.Active then
+    Exit;
+  SortedRows := TStringList.Create;
+  Counts := TStringList.Create;
+  DisplayRows := TStringList.Create;
+  LastPrefixes := TStringList.Create;
+  try
+    SortedRows.Sorted := True;
+    FGroupPaths.Clear;
+    for I := 0 to FGroupFields.Count - 1 do
+      LastPrefixes.Add('');
+    if not C.IsEmpty then
+    begin
+      Bookmark := C.GetBookmark;
+      C.DisableControls;
+      try
+        C.First;
+        while not C.Eof do
+        begin
+          Path := '';
+          for I := 0 to FGroupFields.Count - 1 do
+          begin
+            Field := C.FieldByName(FGroupFields[I]);
+            Segment := GroupSegment(Field);
+            Path := Path + Segment + '.';
+            Counts.Values[Path] := IntToStr(
+              StrToIntDef(Counts.Values[Path], 0) + 1);
+          end;
+          Key := Path + '|' + Format('%.6d', [C.RecNo]);
+          SortedRows.AddObject(Key, TObject(C.RecNo));
+          C.Next;
+        end;
+        C.GotoBookmark(Bookmark);
+        C.FreeBookmark(Bookmark);
+      finally
+        C.EnableControls;
+      end;
+      Bookmark := C.GetBookmark;
+      C.DisableControls;
+      try
+        for I := 0 to SortedRows.Count - 1 do
+        begin
+          RecNo := Integer(SortedRows.Objects[I]);
+          C.RecNo := RecNo;
+          Path := '';
+          ParentCollapsed := False;
+          for J := 0 to FGroupFields.Count - 1 do
+          begin
+            Field := C.FieldByName(FGroupFields[J]);
+            Segment := GroupSegment(Field);
+            if Segment = '00' then
+            begin
+              TextValue := 'Sin valor';
+            end
+            else
+            begin
+              TextValue := Field.DisplayText;
+            end;
+            Path := Path + Segment + '.';
+            if LastPrefixes[J] <> Path then
+            begin
+              LastPrefixes[J] := Path;
+              for K := J + 1 to LastPrefixes.Count - 1 do
+                LastPrefixes[K] := '';
+              if not ParentCollapsed then
+              begin
+                PathIndex := FGroupPaths.Add(Path);
+                LabelText := StringOfChar(' ', J * 2) +
+                  Field.DisplayLabel + ': ' + TextValue + ' (' +
+                  Counts.Values[Path] + ')';
+                DisplayRows.AddObject(LabelText,
+                  TObject(-PathIndex - 1));
+              end;
+            end;
+            if FCollapsedGroups.IndexOf(Path) >= 0 then
+              ParentCollapsed := True;
+          end;
+          if not ParentCollapsed then
+            DisplayRows.AddObject('', TObject(RecNo));
+        end;
+        C.GotoBookmark(Bookmark);
+        C.FreeBookmark(Bookmark);
+      finally
+        C.EnableControls;
+      end;
+    end;
+    Col := 0;
+    for I := 0 to FGrid.Columns.Count - 1 do
+      if (FGrid.Columns[I].Field <> nil) and
+        FGrid.Columns[I].Visible then
+        Inc(Col);
+    if Col < 1 then
+      Col := 1;
+    FGroupedGrid.ColCount := Col;
+    FGroupedGrid.RowCount := DisplayRows.Count + 1;
+    if FGroupedGrid.RowCount < 2 then
+      FGroupedGrid.RowCount := 2;
+    for I := 0 to FGroupedGrid.ColCount - 1 do
+      for J := 0 to FGroupedGrid.RowCount - 1 do
+      begin
+        FGroupedGrid.Cells[I, J] := '';
+        FGroupedGrid.Objects[I, J] := nil;
+      end;
+    Col := 0;
+    for I := 0 to FGrid.Columns.Count - 1 do
+      if (FGrid.Columns[I].Field <> nil) and
+        FGrid.Columns[I].Visible then
+      begin
+        FGroupedGrid.Cells[Col, 0] :=
+          FGrid.Columns[I].Field.DisplayLabel;
+        Inc(Col);
+      end;
+    if not C.IsEmpty then
+    begin
+      Bookmark := C.GetBookmark;
+      C.DisableControls;
+      try
+        for I := 0 to DisplayRows.Count - 1 do
+        begin
+          Row := I + 1;
+          RecNo := Integer(DisplayRows.Objects[I]);
+          FGroupedGrid.Objects[0, Row] := TObject(RecNo);
+          if RecNo < 0 then
+            FGroupedGrid.Cells[0, Row] := DisplayRows[I]
+          else
+          begin
+            C.RecNo := RecNo;
+            Col := 0;
+            for J := 0 to FGrid.Columns.Count - 1 do
+              if (FGrid.Columns[J].Field <> nil) and
+                FGrid.Columns[J].Visible then
+              begin
+                FGroupedGrid.Cells[Col, Row] :=
+                  FGrid.Columns[J].Field.DisplayText;
+                Inc(Col);
+              end;
+          end;
+        end;
+        C.GotoBookmark(Bookmark);
+        C.FreeBookmark(Bookmark);
+      finally
+        C.EnableControls;
+      end;
+    end;
+    FGroupHeaderSelected := False;
+  finally
+    LastPrefixes.Free;
+    DisplayRows.Free;
+    Counts.Free;
+    SortedRows.Free;
+  end;
+end;
+
+procedure TMainForm.DisplayClick(Sender: TObject);
+var
+  C: TClientDataSet;
+begin
+  C := SelectedDataSet;
+  if (C <> nil) and (FDisplay.ItemIndex >= 0) then
+    C.RecNo := Integer(FDisplay.Items.Objects[FDisplay.ItemIndex]);
+end;
+
+procedure TMainForm.DisplayDblClick(Sender: TObject);
+begin
+  DisplayClick(Sender);
+  OpenEditor(False);
+end;
+
+procedure TMainForm.DisplayDrawItem(Control: TWinControl; Index: Integer;
+  Rect: TRect; State: TOwnerDrawState);
+var
+  S, TitleText, DetailText: string;
+  P: Integer;
+begin
+  S := FDisplay.Items[Index];
+  if not FFilterCheck.Checked and (FSearchText <> '') and
+    (Pos(FSearchText, AnsiUpperCase(S)) > 0) then
+  begin
+    FDisplay.Canvas.Brush.Color := clYellow;
+    FDisplay.Canvas.Font.Color := clWindowText;
+  end
+  else if odSelected in State then
+  begin
+    FDisplay.Canvas.Brush.Color := clHighlight;
+    FDisplay.Canvas.Font.Color := clHighlightText;
+  end
+  else
+  begin
+    FDisplay.Canvas.Brush.Color := clWindow;
+    FDisplay.Canvas.Font.Color := clWindowText;
+  end;
+  FDisplay.Canvas.FillRect(Rect);
+  P := Pos(#9, S);
+  if P > 0 then
+  begin
+    TitleText := Copy(S, 1, P - 1);
+    DetailText := Copy(S, P + 1, MaxInt);
+  end
+  else
+  begin
+    TitleText := S;
+    DetailText := '';
+  end;
+  FDisplay.Canvas.Font.Style := [fsBold];
+  FDisplay.Canvas.TextOut(Rect.Left + 8, Rect.Top + 5, TitleText);
+  FDisplay.Canvas.Font.Style := [];
+  FDisplay.Canvas.TextOut(Rect.Left + 8, Rect.Top + 22, DetailText);
+end;
+
+procedure TMainForm.RefreshDisplay;
+var
+  C: TClientDataSet;
+  Bookmark: TBookmark;
+  I, SelectedRecNo: Integer;
+  S, Details: string;
+begin
+  if not Assigned(FDisplay) or (FViewType = 0) then
+    Exit;
+  C := SelectedDataSet;
+  if (C = nil) or not C.Active then
+    Exit;
+  SelectedRecNo := C.RecNo;
+  FDisplay.Items.BeginUpdate;
+  try
+    FDisplay.Items.Clear;
+    if C.IsEmpty then
+      Exit;
+    Bookmark := C.GetBookmark;
+    C.DisableControls;
+    try
+      C.First;
+      while not C.Eof do
+      begin
+        S := C.FieldByName(FTitleField).DisplayText;
+        Details := '';
+        for I := 0 to FGrid.Columns.Count - 1 do
+          if (FGrid.Columns[I].Field <> nil) and
+            FGrid.Columns[I].Visible and
+            (FGrid.Columns[I].FieldName <> FTitleField) then
+          begin
+            if Details <> '' then
+              Details := Details + '  |  ';
+            Details := Details + FGrid.Columns[I].Field.DisplayLabel +
+              ': ' + FGrid.Columns[I].Field.DisplayText;
+          end;
+        FDisplay.Items.AddObject(S + #9 + Details, TObject(C.RecNo));
+        C.Next;
+      end;
+      try
+        C.GotoBookmark(Bookmark);
+      except
+      end;
+      C.FreeBookmark(Bookmark);
+    finally
+      C.EnableControls;
+    end;
+    for I := 0 to FDisplay.Items.Count - 1 do
+      if Integer(FDisplay.Items.Objects[I]) = SelectedRecNo then
+      begin
+        FDisplay.ItemIndex := I;
+        Break;
+      end;
+  finally
+    FDisplay.Items.EndUpdate;
+  end;
+end;
+
+procedure TMainForm.SelectDataSet(Sender: TObject);
+var
+  I, ViewID: Integer;
+begin
   FConfigSaveTimer.Enabled := False;
   SaveCurrentConfig;
+  FActiveDataSetIndex := FSelector.ItemIndex;
+  ViewID := FInitialViewIDs[FActiveDataSetIndex];
+  for I := 0 to FViews[FActiveDataSetIndex].Count - 1 do
+    if Integer(FViews[FActiveDataSetIndex].Objects[I]) = ViewID then
+      Break;
+  if I = FViews[FActiveDataSetIndex].Count then
+    ViewID := Integer(FViews[FActiveDataSetIndex].Objects[0]);
+  ActivateView(ViewID);
+end;
+
+procedure TMainForm.ActivateView(ViewID: Integer);
+var
+  C: TClientDataSet;
+begin
   FLoadingConfig := True;
+  FGroupHeaderSelected := False;
   try
     if FFilteredDataSet <> nil then
     begin
@@ -753,7 +2377,7 @@ begin
     end;
     ClearSort;
     ClearColumnFilters;
-    FActiveDataSetIndex := FSelector.ItemIndex;
+    FActiveViewID := ViewID;
     C := SelectedDataSet;
     if C <> nil then
       if C.Active then
@@ -761,11 +2385,175 @@ begin
           C.First;
     FGrid.ShowDataSet(C);
     LoadCurrentConfig;
+    FCalendarMonth := Date;
     ApplySearch;
+    ShowViewType;
+    RefreshViewSelector;
     UpdateButtons;
   finally
     FLoadingConfig := False;
   end;
+end;
+
+procedure TMainForm.SelectView(Sender: TObject);
+var
+  C: TClientDataSet;
+  Bookmark: TBookmark;
+  HadRecord: Boolean;
+begin
+  if FViewSelector.ItemIndex < 0 then
+    Exit;
+  FConfigSaveTimer.Enabled := False;
+  SaveCurrentConfig;
+  C := SelectedDataSet;
+  HadRecord := (C <> nil) and not C.IsEmpty;
+  if HadRecord then
+    Bookmark := C.GetBookmark;
+  ActivateView(Integer(FViews[FActiveDataSetIndex].Objects[
+    FViewSelector.ItemIndex]));
+  if HadRecord then
+  begin
+    try
+      C.GotoBookmark(Bookmark);
+    except
+    end;
+    C.FreeBookmark(Bookmark);
+    RefreshDisplay;
+    RefreshBoard;
+    RefreshCalendar;
+    RefreshGroupedGrid;
+    UpdateButtons;
+  end;
+end;
+
+function TMainForm.ViewNameValid(const Name: string;
+  IgnoreIndex: Integer): Boolean;
+var
+  I: Integer;
+begin
+  Result := Trim(Name) <> '';
+  if not Result then
+    Exit;
+  for I := 0 to FViews[FActiveDataSetIndex].Count - 1 do
+    if (I <> IgnoreIndex) and
+      (AnsiCompareText(Trim(Name),
+      FViews[FActiveDataSetIndex][I]) = 0) then
+    begin
+      Result := False;
+      Exit;
+    end;
+end;
+
+procedure TMainForm.NewViewClick(Sender: TObject);
+var
+  Name: string;
+  ID, Index, ViewType: Integer;
+  Ini: TMemIniFile;
+begin
+  ViewType := FViewType;
+  if Sender <> FDuplicateViewButton then
+  begin
+    ViewType := 0;
+    if not ChooseViewType(ViewType) then
+      Exit;
+  end;
+  if Sender = FDuplicateViewButton then
+    Name := FViews[FActiveDataSetIndex][FViewSelector.ItemIndex] + ' copia'
+  else
+    Name := 'Nueva vista';
+  if not InputQuery('Nueva vista', 'Nombre:', Name) then
+    Exit;
+  Name := Trim(Name);
+  if not ViewNameValid(Name, -1) then
+  begin
+    MessageDlg('El nombre debe ser unico y no estar vacio.',
+      mtWarning, [mbOK], 0);
+    Exit;
+  end;
+  FConfigSaveTimer.Enabled := False;
+  SaveCurrentConfig;
+  ID := FNextViewIDs[FActiveDataSetIndex];
+  Inc(FNextViewIDs[FActiveDataSetIndex]);
+  CopyViewConfig(FActiveDataSetIndex, FActiveViewID, ID);
+  Ini := TMemIniFile.Create(FSettingsPath);
+  try
+    Ini.WriteInteger(ViewSection(FActiveDataSetIndex, ID),
+      'ViewType', ViewType);
+    Ini.UpdateFile;
+  finally
+    Ini.Free;
+  end;
+  Index := FViews[FActiveDataSetIndex].AddObject(Name, TObject(ID));
+  SaveViewList(FActiveDataSetIndex);
+  ActivateView(Integer(FViews[FActiveDataSetIndex].Objects[Index]));
+end;
+
+procedure TMainForm.DuplicateViewClick(Sender: TObject);
+begin
+  NewViewClick(FDuplicateViewButton);
+end;
+
+procedure TMainForm.RenameViewClick(Sender: TObject);
+var
+  Name: string;
+  Index: Integer;
+begin
+  Index := FViewSelector.ItemIndex;
+  if Index < 0 then
+    Exit;
+  Name := FViews[FActiveDataSetIndex][Index];
+  if not InputQuery('Renombrar vista', 'Nombre:', Name) then
+    Exit;
+  Name := Trim(Name);
+  if not ViewNameValid(Name, Index) then
+  begin
+    MessageDlg('El nombre debe ser unico y no estar vacio.',
+      mtWarning, [mbOK], 0);
+    Exit;
+  end;
+  FViews[FActiveDataSetIndex][Index] := Name;
+  SaveViewList(FActiveDataSetIndex);
+  RefreshViewSelector;
+end;
+
+procedure TMainForm.DeleteViewClick(Sender: TObject);
+var
+  Ini: TMemIniFile;
+  Index, ID: Integer;
+begin
+  Index := FViewSelector.ItemIndex;
+  if (Index < 0) or (FViews[FActiveDataSetIndex].Count <= 1) then
+    Exit;
+  if MessageDlg('Borrar esta vista?', mtConfirmation,
+    [mbYes, mbNo], 0) <> mrYes then
+    Exit;
+  ID := Integer(FViews[FActiveDataSetIndex].Objects[Index]);
+  FConfigSaveTimer.Enabled := False;
+  FViews[FActiveDataSetIndex].Delete(Index);
+  if FInitialViewIDs[FActiveDataSetIndex] = ID then
+    FInitialViewIDs[FActiveDataSetIndex] :=
+      Integer(FViews[FActiveDataSetIndex].Objects[0]);
+  FActiveViewID := -1;
+  Ini := TMemIniFile.Create(FSettingsPath);
+  try
+    Ini.EraseSection(ViewSection(FActiveDataSetIndex, ID));
+    Ini.UpdateFile;
+  finally
+    Ini.Free;
+  end;
+  SaveViewList(FActiveDataSetIndex);
+  ActivateView(Integer(FViews[FActiveDataSetIndex].Objects[0]));
+end;
+
+procedure TMainForm.InitialViewClick(Sender: TObject);
+begin
+  if FViewSelector.ItemIndex < 0 then
+    Exit;
+  FInitialDataSetIndex := FActiveDataSetIndex;
+  FInitialViewIDs[FActiveDataSetIndex] := FActiveViewID;
+  SaveViewList(FActiveDataSetIndex);
+  MessageDlg('Este conjunto y vista se abriran al iniciar.',
+    mtInformation, [mbOK], 0);
 end;
 
 function TMainForm.FindGridColumn(const FieldName: string): TColumn;
@@ -807,6 +2595,15 @@ begin
   SaveCurrentConfig;
 end;
 
+procedure TMainForm.DayTimerTick(Sender: TObject);
+begin
+  if Trunc(Date) <> FFilterDay then
+  begin
+    FFilterDay := Trunc(Date);
+    ApplySearch;
+  end;
+end;
+
 procedure TMainForm.SaveCurrentConfig;
 var
   Ini: TMemIniFile;
@@ -822,7 +2619,7 @@ begin
     Exit;
   if FGrid.DataSource.DataSet <> FDemo.DataSets[FActiveDataSetIndex] then
     Exit;
-  Section := FSelector.Items[FActiveDataSetIndex];
+  Section := CurrentSection;
   Ini := nil;
   try
     Ini := TMemIniFile.Create(FSettingsPath);
@@ -833,6 +2630,18 @@ begin
           'Width_' + FGrid.Columns[I].FieldName, 80);
     Ini.EraseSection(Section);
     Ini.WriteInteger(Section, 'Version', 1);
+    Ini.WriteInteger(Section, 'ViewType', FViewType);
+    Ini.WriteString(Section, 'TitleField', FTitleField);
+    Ini.WriteString(Section, 'GroupField', FGroupField);
+    Ini.WriteInteger(Section, 'BoardValueCount', FGroupValues.Count);
+    for I := 0 to FGroupValues.Count - 1 do
+      Ini.WriteString(Section, 'BoardValue' + IntToStr(I + 1),
+        HexEncode(FGroupValues[I]));
+    Ini.WriteString(Section, 'DateField', FDateField);
+    Ini.WriteInteger(Section, 'GroupCount', FGroupFields.Count);
+    for I := 0 to FGroupFields.Count - 1 do
+      Ini.WriteString(Section, 'GroupField' + IntToStr(I + 1),
+        FGroupFields[I]);
     Count := 0;
     for I := 0 to FGrid.Columns.Count - 1 do
     begin
@@ -877,11 +2686,6 @@ begin
           HexEncode(Condition.Value));
       end;
     end;
-    Ini.WriteBool(Section, 'GlobalFilterEnabled',
-      FFilterCheck.Checked and (FSearchEdit.Text <> ''));
-    if FFilterCheck.Checked and (FSearchEdit.Text <> '') then
-      Ini.WriteString(Section, 'GlobalFilterText',
-        HexEncode(FSearchEdit.Text));
     Ini.UpdateFile;
   except
     on E: Exception do
@@ -910,17 +2714,72 @@ begin
     (FActiveDataSetIndex >= FSelector.Items.Count) then
     Exit;
   FHiddenColumns[FActiveDataSetIndex].Clear;
+  FViewType := 0;
+  FGroupFields.Clear;
+  FGroupValues.Clear;
+  FCollapsedGroups.Clear;
+  FTitleField := SelectedDataSet.Fields[0].FieldName;
+  FGroupField := '';
+  FDateField := '';
+  for I := 0 to SelectedDataSet.FieldCount - 1 do
+  begin
+    if (FGroupField = '') and
+      (SelectedDataSet.Fields[I].DataType = ftBoolean) then
+      FGroupField := SelectedDataSet.Fields[I].FieldName;
+    if (FDateField = '') and
+      (SelectedDataSet.Fields[I].DataType = ftDate) then
+      FDateField := SelectedDataSet.Fields[I].FieldName;
+  end;
+  if FGroupField = '' then
+    FGroupField := SelectedDataSet.Fields[0].FieldName;
   FSearchEdit.Text := '';
   FFilterCheck.Checked := False;
   FSearchText := '';
   if not FileExists(FSettingsPath) then
     Exit;
-  Section := FSelector.Items[FActiveDataSetIndex];
+  Section := CurrentSection;
   Ini := TMemIniFile.Create(FSettingsPath);
   Seen := TStringList.Create;
   try
     if Ini.ReadInteger(Section, 'Version', 0) <> 1 then
+      if FActiveViewID = 1 then
+        Section := FSelector.Items[FActiveDataSetIndex];
+    if Ini.ReadInteger(Section, 'Version', 0) <> 1 then
       Exit;
+    FViewType := Ini.ReadInteger(Section, 'ViewType', 0);
+    if not (FViewType in [0, 1, 2, 3, 4]) then
+      FViewType := 0;
+    FieldName := Ini.ReadString(Section, 'TitleField', FTitleField);
+    if SelectedDataSet.FindField(FieldName) <> nil then
+      FTitleField := FieldName;
+    FieldName := Ini.ReadString(Section, 'GroupField', FGroupField);
+    if SelectedDataSet.FindField(FieldName) <> nil then
+      FGroupField := FieldName;
+    Count := Ini.ReadInteger(Section, 'BoardValueCount', 0);
+    if Count > 1000 then
+      Count := 1000;
+    for I := 1 to Count do
+    begin
+      Value := HexDecode(Ini.ReadString(Section,
+        'BoardValue' + IntToStr(I), ''));
+      if (Value <> '') and (FGroupValues.IndexOf(Value) < 0) then
+        FGroupValues.Add(Value);
+    end;
+    FieldName := Ini.ReadString(Section, 'DateField', FDateField);
+    if SelectedDataSet.FindField(FieldName) <> nil then
+      FDateField := FieldName;
+    Count := Ini.ReadInteger(Section, 'GroupCount', 0);
+    if Count > SelectedDataSet.FieldCount then
+      Count := SelectedDataSet.FieldCount;
+    for I := 1 to Count do
+    begin
+      FieldName := Ini.ReadString(Section,
+        'GroupField' + IntToStr(I), '');
+      Column := FindGridColumn(FieldName);
+      if (Column <> nil) and not Column.Field.IsBlob and
+        (FGroupFields.IndexOf(FieldName) < 0) then
+        FGroupFields.Add(FieldName);
+    end;
     Count := Ini.ReadInteger(Section, 'ColumnCount', 0);
     if Count > FGrid.Columns.Count then
       Count := FGrid.Columns.Count;
@@ -957,6 +2816,10 @@ begin
         FHiddenColumns[FActiveDataSetIndex].Delete(J);
     end;
     ApplyColumnVisibility;
+    for I := FGroupFields.Count - 1 downto 0 do
+      if FHiddenColumns[FActiveDataSetIndex].IndexOf(
+        FGroupFields[I]) >= 0 then
+        FGroupFields.Delete(I);
 
     Count := Ini.ReadInteger(Section, 'SortCount', 0);
     if Count > 16 then
@@ -1029,19 +2892,6 @@ begin
       end;
     end;
 
-    if Ini.ReadBool(Section, 'GlobalFilterEnabled', False) then
-    begin
-      Value := HexDecode(Ini.ReadString(Section,
-        'GlobalFilterText', ''));
-      if Value <> '' then
-      begin
-        FSearchEdit.Text := Value;
-        FSearchText := AnsiUpperCase(Value);
-        FFilterCheck.Checked := True;
-        FSearchFrame.Visible := True;
-      end;
-    end;
-
     for I := 0 to FGrid.Columns.Count - 1 do
     begin
       Column := FGrid.Columns[I];
@@ -1077,8 +2927,8 @@ begin
   FExportButton.Enabled := CanEdit;
   if CanEdit then
   begin
-    FEditButton.Enabled := not C.IsEmpty;
-    FDeleteButton.Enabled := not C.IsEmpty;
+    FEditButton.Enabled := not C.IsEmpty and not FGroupHeaderSelected;
+    FDeleteButton.Enabled := not C.IsEmpty and not FGroupHeaderSelected;
   end
   else
   begin
@@ -1151,6 +3001,12 @@ begin
       MessageDlg('No se pudo abrir el registro: ' + E.Message,
         mtError, [mbOK], 0);
   end;
+  if FActiveDataSetIndex = 0 then
+    RefreshUserSelector;
+  RefreshDisplay;
+  RefreshBoard;
+  RefreshCalendar;
+  RefreshGroupedGrid;
   UpdateButtons;
 end;
 
@@ -1195,6 +3051,12 @@ begin
     on E: Exception do
       MessageDlg('No se pudo borrar: ' + E.Message, mtError, [mbOK], 0);
   end;
+  if FActiveDataSetIndex = 0 then
+    RefreshUserSelector;
+  RefreshDisplay;
+  RefreshBoard;
+  RefreshCalendar;
+  RefreshGroupedGrid;
   UpdateButtons;
 end;
 
@@ -1266,6 +3128,9 @@ begin
           FSortFields.Delete(I);
           SortChanged := True;
         end;
+      for I := FGroupFields.Count - 1 downto 0 do
+        if NewHidden.IndexOf(FGroupFields[I]) >= 0 then
+          FGroupFields.Delete(I);
       for I := 0 to Chooser.ColumnCount - 1 do
         Chooser.Columns[I].Index := I;
       SaveCurrentConfig;
@@ -1274,6 +3139,7 @@ begin
       if SortChanged then
         ApplySort;
       ApplySearch;
+      ShowViewType;
       MarkConfigChanged;
     finally
       NewHidden.Free;
@@ -1329,7 +3195,14 @@ begin
   try
     try
       for I := 0 to FGrid.Columns.Count - 1 do
-        if (FGrid.Columns[I].Field <> nil) and FGrid.Columns[I].Visible then
+        if (FGrid.Columns[I].Field <> nil) and
+          (FGrid.Columns[I].Visible or
+          ((FViewType <> 0) and
+          (FGrid.Columns[I].FieldName = FTitleField)) or
+          ((FViewType = 3) and
+          (FGrid.Columns[I].FieldName = FGroupField)) or
+          ((FViewType = 4) and
+          (FGrid.Columns[I].FieldName = FDateField))) then
           Columns.Add(FGrid.Columns[I]);
       if Columns.Count = 0 then
       begin
@@ -1425,7 +3298,6 @@ begin
     Exit;
   FSearchText := AnsiUpperCase(FSearchEdit.Text);
   ApplySearch;
-  MarkConfigChanged;
 end;
 
 procedure TMainForm.ApplySearch;
@@ -1450,6 +3322,10 @@ begin
       C.First;
   end;
   FGrid.Invalidate;
+  RefreshDisplay;
+  RefreshBoard;
+  RefreshCalendar;
+  RefreshGroupedGrid;
   UpdateButtons;
 end;
 
@@ -1475,7 +3351,13 @@ begin
     Exit;
   Accept := False;
   for I := 0 to FGrid.Columns.Count - 1 do
-    if FGrid.Columns[I].Visible then
+    if FGrid.Columns[I].Visible or
+      ((FViewType <> 0) and
+      (FGrid.Columns[I].FieldName = FTitleField)) or
+      ((FViewType = 3) and
+      (FGrid.Columns[I].FieldName = FGroupField)) or
+      ((FViewType = 4) and
+      (FGrid.Columns[I].FieldName = FDateField)) then
     begin
       Field := FGrid.Columns[I].Field;
       if (Field <> nil) and
@@ -1627,6 +3509,10 @@ begin
   if (C <> nil) and C.Active and not C.IsEmpty then
     C.First;
   UpdateSortTitles;
+  RefreshDisplay;
+  RefreshBoard;
+  RefreshCalendar;
+  RefreshGroupedGrid;
   UpdateFooter;
 end;
 
